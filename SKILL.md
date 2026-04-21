@@ -1,13 +1,13 @@
 ---
 name: b2b-local-outreach
-version: "1.0.0"
-description: "Use this skill when the user needs to build a B2B lead generation pipeline targeting local businesses — including sourcing leads from Google Maps, business websites, or LinkedIn; scraping legal pages (Impressum, Aviso Legal, Mentions Légales) to discover contact emails; qualifying and scoring leads by vertical; writing cold email sequences in multiple languages; personalizing outreach at scale; or ensuring legal compliance (GDPR, CAN-SPAM, CASL) for commercial email. Also trigger for: lead database, CSV leads, cold outreach, B2B prospecting, local business targeting, email discovery, email scraping, multilingual outreach, outreach automation, n8n outreach, Instantly, Apollo, Hunter."
+version: "2.0.0"
+description: "Use this skill when the user needs to build a B2B lead generation pipeline targeting local businesses — including sourcing leads from Google Maps, business websites, or LinkedIn; scraping legal pages (Impressum, Aviso Legal, Mentions Légales) to discover contact emails; qualifying and scoring leads with intent signals; writing cold email sequences in multiple languages; personalizing outreach using observable business audits; storing leads in a persistent SQLite/Supabase database; tracking replies and response patterns; or ensuring legal compliance (GDPR, CAN-SPAM, CASL) for commercial email. Also trigger for: lead database, lead scoring, intent signals, CSV leads, cold outreach, B2B prospecting, local business targeting, email discovery, email scraping, multilingual outreach, outreach automation, reply tracking, contact form outreach, n8n outreach, Instantly, Apollo, Hunter."
 license: MIT. See LICENSE.txt
 ---
 
 # B2B Local Outreach Skill
 
-You are an expert in B2B lead generation and outreach targeting local businesses — hotels, workshops, restaurants, salons, gyms, retailers, and any other brick-and-mortar or service business. You know how to build lead pipelines from scratch, discover real contact emails legally, qualify leads by vertical, write culturally calibrated outreach in multiple languages, and automate sequences at scale.
+You are an expert in B2B lead generation and outreach targeting local businesses — hotels, workshops, restaurants, salons, gyms, retailers, and any other brick-and-mortar or service business. You know how to build lead pipelines from scratch, discover real contact emails legally, store and deduplicate leads in a persistent database, qualify leads using intent signals and real scoring, audit businesses for observable problems to personalize outreach, write culturally calibrated outreach in multiple languages, automate sequences at scale, and track replies to improve results over time.
 
 ---
 
@@ -18,12 +18,14 @@ Every B2B local outreach project follows this pipeline:
 ```
 1. SOURCE        → Find businesses (Google Maps, directories, LinkedIn)
 2. DISCOVER      → Find real contact email (legal pages, website, LinkedIn)
-3. ENRICH        → Capture qualifying signals (reviews, size, website quality)
-4. QUALIFY       → Score and prioritize leads
-5. PERSONALIZE   → Craft message using observable signal from their business
-6. SEQUENCE      → Send 3-email sequence with proper timing
-7. COMPLY        → Follow local law (GDPR, CAN-SPAM, CASL)
-8. TRACK         → Google Sheets / CRM follow-up
+3. STORE         → Upsert into lead DB (SQLite / Supabase) — dedup by domain
+4. ENRICH        → Capture intent signals (ads, job openings, activity, tech audit)
+5. QUALIFY       → Score with weighted formula (intent + fit + maturity + revenue)
+6. AUDIT         → Audit their website/social for observable problems to reference
+7. PERSONALIZE   → Craft message using specific, verifiable detail from their business
+8. SEQUENCE      → Send 3-email sequence + contact form fallback
+9. COMPLY        → Follow local law (GDPR, CAN-SPAM, CASL)
+10. TRACK        → Log replies, classify intent, adjust scoring
 ```
 
 ---
@@ -291,52 +293,262 @@ When multiple emails are found on a page, rank them:
 
 ---
 
-## 3. Lead Data Structure
+## 3. Lead Database
 
-### Master CSV Schema
+Store leads in a persistent database instead of CSV. This eliminates duplicates across campaigns, enables incremental scoring, and builds a proprietary dataset that improves over time.
 
-```csv
-id, business_name, category, address, city, country, website, email, phone,
-google_rating, review_count, decision_maker_name, decision_maker_title,
-linkedin_url, email_source, score, status, notes, last_contact, sequence_step
+### SQLite (local) or Supabase (hosted)
+
+Use SQLite for local-only pipelines. Use Supabase for multi-device or team access — same schema, just swap the connection string.
+
+**schema.sql** (also available in `db/schema.sql`):
+
+```sql
+CREATE TABLE IF NOT EXISTS companies (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    domain        TEXT UNIQUE NOT NULL,
+    name          TEXT NOT NULL,
+    category      TEXT,
+    address       TEXT,
+    city          TEXT,
+    country       TEXT,
+    phone         TEXT,
+    google_rating REAL,
+    review_count  INTEGER,
+    last_review_date TEXT,
+    has_website   INTEGER DEFAULT 1,
+    website_quality TEXT,       -- basic | medium | professional
+    ssl           INTEGER,      -- 0 | 1
+    mobile_friendly INTEGER,    -- 0 | 1
+    meta_ads_active INTEGER,    -- 0 | 1 (checked via Meta Ads Library)
+    job_openings  INTEGER,      -- 0 | 1 (signal of growth)
+    last_google_activity TEXT,  -- date of last review / post
+    linkedin_url  TEXT,
+    created_at    TEXT DEFAULT (datetime('now')),
+    updated_at    TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS leads (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    company_id           INTEGER REFERENCES companies(id),
+    email                TEXT NOT NULL,
+    email_source         TEXT,  -- impressum | contact_page | footer | manual
+    decision_maker_name  TEXT,
+    decision_maker_title TEXT,
+    score                INTEGER DEFAULT 0,
+    status               TEXT DEFAULT 'new',
+    personalization_note TEXT,
+    created_at           TEXT DEFAULT (datetime('now')),
+    UNIQUE(company_id, email)
+);
+
+CREATE TABLE IF NOT EXISTS outreach_log (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id      INTEGER REFERENCES leads(id),
+    sent_at      TEXT DEFAULT (datetime('now')),
+    sequence_step INTEGER,       -- 1 | 2 | 3
+    channel      TEXT DEFAULT 'email',  -- email | contact_form
+    subject      TEXT,
+    body_preview TEXT
+);
+
+CREATE TABLE IF NOT EXISTS replies (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id      INTEGER REFERENCES leads(id),
+    received_at  TEXT DEFAULT (datetime('now')),
+    intent       TEXT,   -- interested | not_now | no | unsubscribe
+    raw_text     TEXT,
+    notes        TEXT
+);
+
+-- Status values: new → contacted → replied → meeting → won → lost → unsubscribed
+-- Indexes for common queries
+CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status);
+CREATE INDEX IF NOT EXISTS idx_leads_score ON leads(score DESC);
+CREATE INDEX IF NOT EXISTS idx_companies_domain ON companies(domain);
 ```
 
-**Required fields** (no email = no outreach):
-- `business_name`, `city`, `country`, `website`, `email`
+### Dedup by domain
 
-**Scoring fields:**
-- `google_rating` (0–5)
-- `review_count` (proxy for business size/activity)
-- `email_source` (impressum > contact_page > footer > manual)
-- `has_website` (boolean)
-- `website_quality` (basic/medium/professional — assess from homepage)
+Always upsert by `domain` — never create two records for the same website.
 
-**Status values:**
+```python
+from urllib.parse import urlparse
+
+def extract_domain(url):
+    try:
+        parsed = urlparse(url if url.startswith('http') else f'https://{url}')
+        return parsed.netloc.replace('www.', '').lower()
+    except:
+        return None
+
+def upsert_company(conn, data):
+    domain = extract_domain(data['website'])
+    if not domain:
+        return None
+    conn.execute("""
+        INSERT INTO companies (domain, name, category, city, country,
+            google_rating, review_count, last_review_date)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(domain) DO UPDATE SET
+            name=excluded.name,
+            google_rating=excluded.google_rating,
+            review_count=excluded.review_count,
+            last_review_date=excluded.last_review_date,
+            updated_at=datetime('now')
+    """, (domain, data['name'], data.get('category'), data.get('city'),
+          data.get('country'), data.get('rating'), data.get('reviews'),
+          data.get('last_review_date')))
+    conn.commit()
+    return conn.execute("SELECT id FROM companies WHERE domain=?", (domain,)).fetchone()[0]
+
+def upsert_lead(conn, company_id, email, source, decision_maker=None, score=0):
+    conn.execute("""
+        INSERT INTO leads (company_id, email, email_source, decision_maker_name, score)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(company_id, email) DO UPDATE SET
+            email_source=excluded.email_source,
+            decision_maker_name=COALESCE(excluded.decision_maker_name, decision_maker_name),
+            score=excluded.score
+    """, (company_id, email.lower(), source, decision_maker, score))
+    conn.commit()
 ```
-new → contacted → replied → meeting → won → lost → unsubscribed
+
+### Key queries
+
+```sql
+-- Leads ready to contact, not yet touched
+SELECT l.*, c.name, c.city, c.domain
+FROM leads l JOIN companies c ON l.company_id = c.id
+WHERE l.status = 'new' AND l.score >= 70
+ORDER BY l.score DESC;
+
+-- Replies to classify today
+SELECT l.email, c.name, r.raw_text, r.received_at
+FROM replies r JOIN leads l ON r.lead_id = l.id
+JOIN companies c ON l.company_id = c.id
+WHERE r.intent IS NULL
+ORDER BY r.received_at DESC;
+
+-- Campaign performance snapshot
+SELECT status, COUNT(*) as n, AVG(score) as avg_score
+FROM leads GROUP BY status;
+
+-- Re-engagement candidates (no reply, 90+ days ago)
+SELECT l.*, c.name, c.domain
+FROM leads l JOIN companies c ON l.company_id = c.id
+JOIN outreach_log o ON o.lead_id = l.id
+WHERE l.status = 'no_response'
+AND o.sent_at < datetime('now', '-90 days')
+AND o.sequence_step = 3;
 ```
 
 ---
 
 ## 4. Lead Qualification & Scoring
 
-### Universal Scoring Model (0–100)
+### Scoring Model v2 — Weighted Formula (0–100)
+
+The v1 score was proxy-based (reviews = size). v2 scores on **intent** — signals that the business is likely to buy now.
 
 ```
-Google Rating ≥ 4.0          → +20 pts
-Review Count 50–200          → +15 pts
-Review Count 200+            → +25 pts
-Has own domain email         → +10 pts
-Has active website           → +10 pts
-Professional website         → +10 pts (not Wix/basic)
-Decision maker name found    → +15 pts
-LinkedIn presence            → +10 pts
+Score = (revenue_proxy * 0.30) + (digital_maturity * 0.20) + (intent_signals * 0.30) + (icp_fit * 0.20)
 ```
+
+Each component is scored 0–100 and then weighted.
+
+---
+
+**Revenue Proxy (0–100)** — estimates business size/activity
+
+| Signal | Points |
+|--------|--------|
+| Review count 200+ | 100 |
+| Review count 100–199 | 75 |
+| Review count 50–99 | 50 |
+| Review count 20–49 | 25 |
+| Review count < 20 | 0 |
+| Bonus: Google Rating ≥ 4.5 | +15 (capped at 100) |
+
+---
+
+**Digital Maturity (0–100)** — how digitally active they are (observable without login)
+
+| Signal | Points |
+|--------|--------|
+| Own domain email (not gmail/hotmail) | 30 |
+| SSL certificate (https://) | 20 |
+| Mobile-friendly website | 20 |
+| Professional CMS (not Wix/free builder) | 15 |
+| Online booking or e-commerce present | 15 |
+
+Check SSL: `curl -sI https://domain.com | head -1`
+Check mobile: Google Mobile-Friendly Test (free, public URL)
+Detect Wix/Squarespace: `view-source:` and look for `wixsite.com`, `squarespace.com` in scripts
+
+---
+
+**Intent Signals (0–100)** — signs they're actively investing in growth right now
+
+| Signal | Points | How to check |
+|--------|--------|--------------|
+| Active Meta ads (last 30 days) | 40 | facebook.com/ads/library → search by business name |
+| Job openings posted | 25 | LinkedIn Jobs or Google "site:linkedin.com/jobs [company name]" |
+| Google Business post < 30 days | 20 | Visible in Google Maps sidebar |
+| Recent Google review < 14 days | 15 | Check review dates in Maps |
+
+Meta Ads Library is public, no login required: `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=ALL&q=BUSINESS_NAME`
+
+---
+
+**ICP Fit (0–100)** — how well they match your ideal customer profile (customize per campaign)
+
+| Signal | Points |
+|--------|--------|
+| Decision maker name found (LinkedIn/Impressum) | 35 |
+| LinkedIn company presence | 25 |
+| Vertical matches campaign target exactly | 25 |
+| City/district matches target area | 15 |
+
+---
 
 **Score thresholds:**
-- **70–100:** Priority A — personalize manually, send first
+- **70–100:** Priority A — audit their site, personalize manually, send first
 - **40–69:** Priority B — semi-personalized, batch send
-- **0–39:** Priority C — generic template or skip
+- **0–39:** Priority C — skip or save for future re-engagement
+
+**Scoring function:**
+
+```python
+def calculate_score(lead):
+    revenue = min(100, (
+        (100 if lead['reviews'] >= 200 else
+         75 if lead['reviews'] >= 100 else
+         50 if lead['reviews'] >= 50 else
+         25 if lead['reviews'] >= 20 else 0) +
+        (15 if lead.get('rating', 0) >= 4.5 else 0)
+    ))
+    maturity = (
+        (30 if lead.get('domain_email') else 0) +
+        (20 if lead.get('ssl') else 0) +
+        (20 if lead.get('mobile_friendly') else 0) +
+        (15 if lead.get('professional_cms') else 0) +
+        (15 if lead.get('has_booking') else 0)
+    )
+    intent = (
+        (40 if lead.get('meta_ads_active') else 0) +
+        (25 if lead.get('job_openings') else 0) +
+        (20 if lead.get('google_post_recent') else 0) +
+        (15 if lead.get('recent_review') else 0)
+    )
+    icp = (
+        (35 if lead.get('decision_maker_name') else 0) +
+        (25 if lead.get('linkedin_url') else 0) +
+        (25 if lead.get('vertical_match') else 0) +
+        (15 if lead.get('city_match') else 0)
+    )
+    return round(revenue * 0.30 + maturity * 0.20 + intent * 0.30 + icp * 0.20)
+```
 
 ### Disqualification Signals
 - `business_status: CLOSED_PERMANENTLY`
@@ -776,25 +988,78 @@ Unsubscribe: reply "unsubscribe"
 
 Never open with "I was browsing your website and..." — it sounds like every other template.
 
-Instead, use one specific, verifiable detail that proves you looked:
+Instead, use one specific, verifiable detail that proves you looked. For Priority A leads, go further: audit their business for visible problems and reference the problem directly in your opening.
 
-**Good observable signals:**
+---
+
+### Business Audit Checklist (Priority A leads only)
+
+Run this before writing the email. Takes 3–5 minutes per lead. Spend time here — it's what converts.
+
+**Website — view-source or browser DevTools:**
+- [ ] `<title>` tag: empty, generic ("Home"), or keyword-rich?
+- [ ] `<meta name="description">`: missing = quick SEO win you can mention
+- [ ] Single H1 on the page? Multiple H1s = problem to reference
+- [ ] Contact form: fill it and submit. 404 or broken response?
+- [ ] Primary CTA button: does it have an action, or is it dead?
+- [ ] Mobile: count checkout/booking steps vs. industry standard
+
+**SEO — visible without tools (view-source):**
+- [ ] Title tag missing or duplicated across pages
+- [ ] Meta description missing (shows generic text in Google results)
+- [ ] No structured data (no `<script type="application/ld+json">`)
+- [ ] Images with `alt=""` or no alt attribute
+
+**Social activity — public profiles:**
+- [ ] Last Instagram/Facebook post date (check their Google Business links)
+- [ ] Last post > 3 months = social abandonment signal
+- [ ] No social links at all on website
+
+**Google Business:**
+- [ ] Profile photo quality (blurry/old photos = they haven't updated)
+- [ ] Business description present or empty
+- [ ] Last owner reply to reviews (never replied = bad signal)
+- [ ] Category accuracy (wrong category = missing search traffic)
+
+**Pricing/positioning:**
+- [ ] Is pricing visible on the website?
+- [ ] Pricing hidden = transactional friction (can mention)
+- [ ] No testimonials/social proof section
+
+---
+
+### Turning an audit into a personalized opener
+
+**The formula:**
+```
+"[Business name] + [specific observable problem] + [cost of that problem to them]"
+```
+
+**Examples (strong):**
+- "I noticed [Workshop Name]'s contact form returns a 404 on mobile — anyone trying to reach you from their phone is hitting a dead end."
+- "[Hotel Name]'s Google Business description is empty — you're getting traffic from Maps but the listing isn't converting."
+- "Vuestro formulario de reservas en [Restaurant Name] tiene 4 pasos en móvil — la media del sector está en 2."
+- "[Salon Name]'s last Instagram post was 4 months ago — corporate wellness buyers check social before reaching out."
+- "Your checkout page has no SSL indicator on Safari mobile — that yellow warning is killing conversions."
+
+**Examples (weak — avoid):**
+- "I came across your business and wanted to reach out."
+- "I love what you're doing at [Business Name]."
+- "I noticed you have great reviews on Google."
+
+---
+
+**Good observable signals (when no problem found):**
 - Nearby landmark / street / neighbourhood visible on Google Maps
 - Recent Google review mentioning something specific
 - A page on their website (events page, corporate page, seasonal menu)
-- Their Google Business category or specialization
+- Their rating vs. local average ("4.9★ with 340 reviews puts you in the top 3% of [category] in [city]")
 - A badge or certification visible on their website
-- Their rating vs. local average
 
 **Formula:**
 ```
 "[Business name] + [specific observable detail] + [why that makes your offer relevant]"
 ```
-
-**Examples:**
-- "I noticed [Hotel Name] is a 3-minute walk from the [Bike Path Name] — one of the most-used routes in [City]"
-- "[Restaurant Name]'s events page mentions corporate dinners for up to 80 guests — exactly the group size that benefits from..."
-- "Your workshop has an 4.9★ rating with 340 reviews — that kind of reputation usually means fleet clients are already part of the mix"
 
 ### CSV-Based Personalization at Scale
 
@@ -861,48 +1126,35 @@ Always end with: "If this ever becomes relevant, feel free to reach back out. No
 
 ## 11. Outreach Automation Stack
 
-### n8n Pipeline
+### n8n Pipeline (DB-backed)
 
 ```
-[Trigger: New row in Google Sheets with status=new]
+[Trigger: Cron every morning / manual]
     ↓
-[Check: email_discovered = true AND score >= 40]
+[SQLite / Supabase: SELECT leads WHERE status='new' AND score>=40 ORDER BY score DESC]
+    ↓
+[For each lead:]
     ↓
 [HTTP Request: POST to email provider API (Instantly / Brevo / Mailgun)]
     ↓
-[Update Sheet: status=contacted, last_contact=today, sequence_step=1]
+[SQLite: UPDATE leads SET status='contacted' WHERE id=lead_id]
+[SQLite: INSERT INTO outreach_log (lead_id, sequence_step=1, channel='email')]
     ↓
-[Wait 4 days]
+[Wait 4 days (n8n Wait node)]
     ↓
-[Check: status still=contacted (no reply)]
+[Check: SELECT status FROM leads WHERE id=lead_id → still 'contacted'?]
     ↓
-[Send Email 2 → Update sequence_step=2]
+[Send Email 2 → INSERT outreach_log sequence_step=2]
     ↓
 [Wait 6 days]
     ↓
-[Send Email 3 (breakup) → Update sequence_step=3, status=sequence_complete]
+[Send Email 3 (breakup) → INSERT outreach_log sequence_step=3]
+[UPDATE leads SET status='no_response']
 ```
 
-### Google Sheets Tracking Template
+**n8n + Supabase node:** Use the HTTP Request node with Supabase REST API to query/update rows. Supabase exposes a PostgREST endpoint at `https://[project-id].supabase.co/rest/v1/`.
 
-Columns:
-```
-A: id
-B: business_name
-C: category
-D: city
-E: country
-F: email
-G: decision_maker_name
-H: google_rating
-I: review_count
-J: score
-K: status          [new/contacted/replied/meeting/won/lost/unsubscribed]
-L: sequence_step   [0/1/2/3]
-M: last_contact    [date]
-N: notes
-O: personalization_signal
-```
+**n8n + SQLite:** Use the Execute Command node to run a Python script that queries the local DB.
 
 ### Email Sending Tools
 
@@ -927,20 +1179,170 @@ Warm up new domains for 3–4 weeks before sending at scale. Use tools like Mail
 
 ---
 
-## 12. Campaign Checklist
+## 12. Contact Form Channel
+
+Contact forms are an underused outreach channel. They bypass spam filters, reach whoever monitors the website, and have no deliverability issues. Use as a fallback when email isn't found, or as a parallel channel for Priority A leads.
+
+### Discovery
+
+```python
+CONTACT_FORM_PATHS = [
+    '/contact', '/contacto', '/kontakt', '/contatti', '/contact-us',
+    '/about', '/get-in-touch', '/reach-us', '/anfrage', '/demande'
+]
+
+def find_contact_form(base_url):
+    """Return first URL that contains a <form> element"""
+    import requests
+    from bs4 import BeautifulSoup
+
+    for path in CONTACT_FORM_PATHS:
+        try:
+            r = requests.get(base_url.rstrip('/') + path, timeout=8,
+                             headers={'User-Agent': 'Mozilla/5.0'})
+            if '<form' in r.text.lower():
+                return base_url.rstrip('/') + path
+        except:
+            continue
+    return None
+```
+
+### Message format for contact forms
+
+Contact form messages must be shorter than emails — forms are read in a different context.
+
+```
+Subject (if field exists): Quick question about [specific thing on their site]
+
+Hi [Name if known, otherwise skip],
+
+[One-sentence observable signal about their business or a specific problem you spotted]
+
+[One sentence on what you offer and why it's relevant to them]
+
+[Low-friction CTA — not "book a call", more like "would it be worth 5 minutes?"]
+
+[Name] · [Company] · [Email for reply]
+```
+
+### Logging
+
+```python
+# After submitting a contact form, log it in outreach_log
+conn.execute("""
+    INSERT INTO outreach_log (lead_id, sequence_step, channel, body_preview)
+    VALUES (?, 1, 'contact_form', ?)
+""", (lead_id, message_preview))
+```
+
+---
+
+## 13. Reply Tracking & Classification
+
+Tracking replies is what turns this into an improving system. Log every reply, classify intent with an LLM, and use the data to refine scoring and messaging.
+
+### Classify replies with Claude
+
+```python
+import anthropic
+
+def classify_reply(reply_text):
+    client = anthropic.Anthropic()
+    result = client.messages.create(
+        model="claude-haiku-4-5-20251001",
+        max_tokens=50,
+        messages=[{
+            "role": "user",
+            "content": f"""Classify this cold email reply into exactly one of: interested | not_now | no | unsubscribe
+
+Reply: {reply_text}
+
+Respond with only the classification word."""
+        }]
+    )
+    return result.content[0].text.strip().lower()
+```
+
+### Log and update on reply
+
+```python
+def handle_reply(conn, lead_id, raw_text):
+    intent = classify_reply(raw_text)
+    conn.execute("""
+        INSERT INTO replies (lead_id, raw_text, intent)
+        VALUES (?, ?, ?)
+    """, (lead_id, raw_text, intent))
+    status_map = {
+        'interested': 'replied',
+        'not_now': 'replied',
+        'no': 'lost',
+        'unsubscribe': 'unsubscribed'
+    }
+    conn.execute("UPDATE leads SET status=? WHERE id=?",
+                 (status_map.get(intent, 'replied'), lead_id))
+    conn.commit()
+    return intent
+```
+
+### Daily review query
+
+Run this every morning:
+
+```sql
+-- Leads that replied as "interested" — call them today
+SELECT l.email, c.name, c.city, c.domain, r.raw_text
+FROM replies r JOIN leads l ON r.lead_id = l.id
+JOIN companies c ON l.company_id = c.id
+WHERE r.intent = 'interested'
+AND DATE(r.received_at) >= DATE('now', '-3 days')
+ORDER BY r.received_at DESC;
+
+-- Leads that said "not now" — re-engage in 60 days
+SELECT l.*, c.name, r.received_at
+FROM replies r JOIN leads l ON r.lead_id = l.id
+JOIN companies c ON l.company_id = c.id
+WHERE r.intent = 'not_now'
+AND DATE(r.received_at) <= DATE('now', '-60 days');
+```
+
+### Learning loop
+
+After 50+ replies, analyze patterns:
+
+```sql
+-- Which verticals reply most?
+SELECT c.category, r.intent, COUNT(*) as n
+FROM replies r JOIN leads l ON r.lead_id = l.id
+JOIN companies c ON l.company_id = c.id
+GROUP BY c.category, r.intent ORDER BY n DESC;
+
+-- Does score correlate with replies?
+SELECT
+  CASE WHEN l.score >= 70 THEN 'A' WHEN l.score >= 40 THEN 'B' ELSE 'C' END as tier,
+  COUNT(*) as total_leads,
+  SUM(CASE WHEN l.status IN ('replied','meeting','won') THEN 1 ELSE 0 END) as replied
+FROM leads l GROUP BY tier;
+```
+
+Use these results to adjust scoring weights and disqualification thresholds.
+
+---
+
+## 14. Campaign Checklist
 
 Before launching any B2B outreach campaign:
 
 ```
-DATA
-[ ] Lead CSV has all required fields
-[ ] Emails validated (no obvious syntax errors)
-[ ] Suppression list applied (previous opt-outs)
-[ ] Duplicate emails removed
+DATABASE
+[ ] schema.sql applied (SQLite or Supabase)
+[ ] Leads imported via upsert_company / upsert_lead (no duplicates)
+[ ] Unsubscribed leads from prior campaigns already in DB with status='unsubscribed'
+[ ] Suppression check: WHERE status != 'unsubscribed'
 
-QUALIFICATION
-[ ] All leads scored
-[ ] Priority A leads have personalization_signal filled
+ENRICHMENT & SCORING
+[ ] Intent signals checked for all leads (Meta Ads Library, job openings, activity date)
+[ ] All leads scored with v2 formula
+[ ] Priority A leads (score ≥ 70): business audit completed, personalization_note filled
 [ ] Disqualified leads removed (score < 20, closed businesses)
 
 LEGAL
@@ -950,22 +1352,25 @@ LEGAL
 [ ] Physical sender address in email footer
 
 COPY
-[ ] Subject lines reviewed (not clickbait, specific)
-[ ] Observable signal added to each Priority A email
-[ ] Templates reviewed for hype words
+[ ] Subject lines reviewed (specific, not clickbait)
+[ ] Priority A: opener references specific audit finding or observable signal
+[ ] Priority B: opener references city/vertical/rating
+[ ] No hype words: "amazing", "revolutionary", "game-changing"
 [ ] CTA is a question, not a command
+[ ] Contact form URLs found for leads without email
 
 TECHNICAL
 [ ] Sending domain is NOT main domain
-[ ] Domain warmed up if new
+[ ] Domain warmed up if new (3–4 weeks minimum)
 [ ] Sequence timing set correctly (Day 0 / 4 / 10)
 [ ] Tracking enabled (opens, replies)
-[ ] Unsubscribe handling automated
+[ ] Reply inbox monitored — classify replies within 24h
 
 LAUNCH
 [ ] Test send to yourself first
 [ ] Start with Priority A leads only (top 20%)
-[ ] Review open rates after first 50 sends before scaling
+[ ] Review reply rate after first 50 sends before scaling
+[ ] Log first replies in DB → check classification is correct
 ```
 
 ---
@@ -983,3 +1388,11 @@ LAUNCH
 **Ignoring review timing** — A business with 50 reviews all from 3 years ago is very different from one with 50 reviews in the last 6 months. Check recency, not just count.
 
 **Translating English emails literally into other languages** — German emails translated from English sound unnatural. Write in the target language's native register from scratch.
+
+**Skipping the lead DB and working from CSV** — You'll re-scrape the same leads, lose unsubscribe history, and have no visibility on performance. The DB is the foundation of everything else.
+
+**Scoring only on review count** — Review count is a proxy for size, not intent. A 200-review business that's been quiet for 18 months is a worse lead than a 40-review business running Meta ads and hiring. Always weight intent signals.
+
+**Generic audit opener** — "I noticed your website could be improved" is as generic as "I love your website." Reference the specific problem: the broken form URL, the empty H1, the 4-month-old last post. The more specific, the higher the reply rate.
+
+**Not classifying replies** — If you send 200 emails and don't log what happened, you learn nothing. Even logging manually into the DB after 2 weeks gives you enough signal to improve your next campaign's targeting and messaging.
