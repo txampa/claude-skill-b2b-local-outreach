@@ -1,6 +1,6 @@
 ---
 name: b2b-local-outreach
-version: "2.0.0"
+version: "2.1.0"
 description: "Use this skill when the user needs to build a B2B lead generation pipeline targeting local businesses — including sourcing leads from Google Maps, business websites, or LinkedIn; scraping legal pages (Impressum, Aviso Legal, Mentions Légales) to discover contact emails; qualifying and scoring leads with intent signals; writing cold email sequences in multiple languages; personalizing outreach using observable business audits; storing leads in a persistent SQLite/Supabase database; tracking replies and response patterns; or ensuring legal compliance (GDPR, CAN-SPAM, CASL) for commercial email. Also trigger for: lead database, lead scoring, intent signals, CSV leads, cold outreach, B2B prospecting, local business targeting, email discovery, email scraping, multilingual outreach, outreach automation, reply tracking, contact form outreach, n8n outreach, Instantly, Apollo, Hunter."
 license: MIT. See LICENSE.txt
 ---
@@ -16,6 +16,7 @@ You are an expert in B2B lead generation and outreach targeting local businesses
 Every B2B local outreach project follows this pipeline:
 
 ```
+0. CHECK LAW     → Can you cold-email businesses in this country? (§6 gate) — if not, change channel
 1. SOURCE        → Find businesses (Google Maps, directories, LinkedIn)
 2. DISCOVER      → Find real contact email (legal pages, website, LinkedIn)
 3. STORE         → Upsert into lead DB (SQLite / Supabase) — dedup by domain
@@ -23,10 +24,13 @@ Every B2B local outreach project follows this pipeline:
 5. QUALIFY       → Score with weighted formula (intent + fit + maturity + revenue)
 6. AUDIT         → Audit their website/social for observable problems to reference
 7. PERSONALIZE   → Craft message using specific, verifiable detail from their business
-8. SEQUENCE      → Send 3-email sequence + contact form fallback
-9. COMPLY        → Follow local law (GDPR, CAN-SPAM, CASL)
+8. SEQUENCE      → Send 3-email sequence + contact form fallback (only where §6 allows)
+9. COMPLY        → Follow local law (LSSI, UWG, PECR, CAN-SPAM, CASL…)
 10. TRACK        → Log replies, classify intent, adjust scoring
 ```
+
+Step 0 runs first, before any scraping or copywriting. Spain, Germany and Italy do not allow cold email to
+businesses without prior consent (§6): for leads there, the email and contact-form steps are skipped.
 
 ---
 
@@ -673,82 +677,70 @@ For each vertical: decision maker, core pain, buying trigger, best angle, object
 
 ## 6. Legal Compliance by Country
 
-This is non-negotiable. The skill must generate legally compliant outreach.
+This is non-negotiable, and it comes **before** writing any copy: in some countries you may not send a
+cold email to a business at all, no matter how relevant it is or how easy the opt-out.
 
-### EU / GDPR — Legitimate Interest (B2B)
+> Not legal advice. This section summarises the rules as of November 2026 so the skill stops before
+> doing something unlawful. For a real campaign, check the current law or ask a lawyer in that country.
 
-B2B cold email is legal in the EU under **Legitimate Interest** (Article 6(1)(f) GDPR) if:
-1. The email is **relevant to the recipient's business** (not personal)
-2. The recipient is contacted in their **professional capacity**
-3. Every email includes a clear and easy **opt-out / unsubscribe**
-4. You process only **business contact data** (not personal home email)
-5. You maintain a **suppression list** of opt-outs
+### Two different laws, and GDPR is not the one that decides
 
-**Required in every EU email:**
+1. **Data protection (GDPR in the EU/UK).** Covers collecting and storing the contact data. Legitimate
+   interest (Art. 6(1)(f)) can work here for business contacts.
+2. **The e-marketing rule** (EU ePrivacy Directive Art. 13, implemented by each country: LSSI, UWG,
+   CPCE, PECR, Codice privacy…). Decides whether you may **send** the unsolicited email at all.
+
+Passing (1) does not get you through (2). For businesses, the ePrivacy Directive lets each member state
+choose, so the answer changes country by country. That is why there is no single "EU rule".
+
+### Country gate: can you cold-email a business without prior consent?
+
+| Country | Law | Cold email to a business without consent? | Notes |
+|---|---|---|---|
+| 🇪🇸 Spain | LSSI-CE art. 21 | ❌ **No** | Commercial email that was not requested or expressly authorised is prohibited. No B2B exception: the only one is an existing customer relationship, for products similar to what they bought, with an easy opt-out (art. 21.2). Also covers "equivalent electronic means". |
+| 🇩🇪 Germany | UWG §7(2) Nr. 2 | ❌ **No** | Email advertising needs **prior express consent**, also between businesses. The B2B relaxation (presumed consent) exists only for phone calls (§7(2) Nr. 1). Exception §7(3): existing customer, your own similar products, opt-out offered at collection and in every email. An Impressum address is not consent. |
+| 🇮🇹 Italy | Codice privacy art. 130 | ❌ **Treat as no** | The Garante applies prior consent to legal persons too, and has ruled that an unsubscribe link does not make the send lawful. Some lawyers argue B2B should be opt-out; the regulator does not. |
+| 🇫🇷 France | CPCE L.34-5 (CNIL guidance) | ✅ Yes, with conditions | Allowed when the subject relates to the recipient's profession (CNIL example: software pitched to an IT director). Identify yourself, offer an easy opt-out, and the person must have been told their address may be used for prospecting. |
+| 🇬🇧 UK | PECR reg. 22–23 | ✅ To companies · ❌ to sole traders and some partnerships | Corporate subscribers (limited companies, LLPs) can be emailed with sender identity and an opt-out. Sole traders and non-LLP partnerships count as individuals: consent needed. UK GDPR still applies to named employees. |
+| 🇺🇸 US | CAN-SPAM | ✅ Yes | No prior consent. Physical postal address, working opt-out honoured within 10 business days, no deceptive subject or headers. |
+| 🇨🇦 Canada | CASL | ⚠️ Only with implied consent | Implied consent exists when the address is conspicuously published, there is no statement refusing unsolicited messages, and your message is relevant to the person's business role. Keep a record of where and when you found the address. |
+| Anywhere else | — | ❓ Unknown → **stop** | Do not assume GDPR legitimate interest is enough. Check that country's ePrivacy / anti-spam law first. |
+
+### What the skill must do with the gate
+
+- **❌ or ❓ country:** do not write, schedule or send a cold email sequence. Tell the user why, cite the
+  law from the table, and offer a channel that is not email: a postal letter, a visit, an event, a
+  referral or a LinkedIn connection request. Check the national rules for phone and post too: they differ.
+- **Contact forms are not a way around a ❌.** A sales pitch typed into a website form reaches the same
+  inbox and falls under the same rule (Spain's art. 21 names "equivalent electronic means" explicitly).
+- **Existing customers** (they bought from you before) are the exception in Spain and Germany: similar
+  products only, opt-out in every message.
+- **✅ country:** build the sequence and include everything below.
+
+**Required in every email that does go out:**
 ```
 To unsubscribe from further emails, reply with "unsubscribe" or click here: [link]
 [Your company name] · [Address] · [Country]
 ```
 
-### Germany — Stricter than EU baseline
-
-Germany applies UWG (Gesetz gegen unlauteren Wettbewerb) on top of GDPR.
-- Cold email to businesses is **permitted** if clearly relevant to their business activity
-- Emails scraped from Impressum pages are legally usable for **business-relevant contact**
-- Subject line must not be misleading
-- Unsubscribe must be honored within 10 business days
-
-### France — Similar to Germany
-
-France applies LCEN. B2B cold email is allowed if:
-- The contact is a professional acting in professional capacity
-- The email relates to their professional role
-- Unsubscribe is included and honored
-
-### Spain
-
-Spain applies LSSI-CE. B2B cold email permitted with:
-- Clear sender identification
-- Subject matching content
-- Opt-out mechanism
-
-### UK — PECR (Post-Brexit)
-
-UK applies PECR (Privacy and Electronic Communications Regulations):
-- B2B cold email to **corporate email addresses** (info@company.com, manager@company.com) is **permitted**
-- B2B cold email to **sole traders** (who are treated as individuals) requires prior consent
-- Always include company name, address, and unsubscribe
-
-### US — CAN-SPAM
-
-US CAN-SPAM is **less restrictive** than GDPR:
-- No prior consent required for commercial email
-- Must include physical mailing address
-- Must include opt-out mechanism
-- Must honor opt-out within 10 business days
-- Subject line must not be deceptive
-
-### Canada — CASL (Most Restrictive)
-
-Canada's CASL is the strictest:
-- Requires **express or implied consent** before sending commercial email
-- **Implied consent** exists if: business has publicly listed email AND message is relevant to their business role
-- Emails from Impressum/legal pages where the email is explicitly listed for contact = **implied consent**
-- Must include: sender identity, mailing address, unsubscribe mechanism
-- Unsubscribe must be processed within 10 business days
-
 ### Country Compliance Checklist (generate per campaign)
 
 ```
-[ ] Identified target country
+[ ] Identified target country for every lead
+[ ] Country passes the gate (✅ in the table) — ❌ or ❓ means no cold email, no contact form
 [ ] Verified email is a business/professional address
 [ ] Email is relevant to recipient's business activity
 [ ] Unsubscribe link / instruction included
 [ ] Physical sender address included
 [ ] Subject line is accurate (not clickbait)
 [ ] Suppression list checked before send
-[ ] For Canada: confirmed implied consent basis
+[ ] For the UK: recipient is a company or LLP, not a sole trader
+[ ] For Canada: implied consent basis recorded (where and when the address was published)
 ```
+
+Sources: [LSSI art. 21 (BOE)](https://www.boe.es/buscar/act.php?id=BOE-A-2002-13758#a21) ·
+[UWG §7](https://www.gesetze-im-internet.de/uwg_2004/__7.html) ·
+[CNIL: prospection par courrier électronique](https://www.cnil.fr/fr/la-prospection-commerciale-par-courrier-electronique)
 
 ---
 
@@ -858,6 +850,9 @@ Wishing you a strong [upcoming season].
 
 ### Hospitality — German (Hotels)
 
+> Germany fails the §6 gate: use this only with prior consent or for existing customers. For Austria or
+> Switzerland, check their law first.
+
 **Email 1:**
 ```
 Subject: Fahrradverleih für Ihre Hotelgäste – [Stadt]
@@ -907,6 +902,9 @@ Pour ne plus recevoir d'e-mails de notre part, répondez "désabonnement".
 ---
 
 ### Hospitality — Spanish
+
+> Spain fails the §6 gate: use this only with prior consent or for existing customers. For Spanish-speaking
+> countries outside Spain, check their law first.
 
 **Email 1:**
 ```
@@ -1183,6 +1181,8 @@ Warm up new domains for 3–4 weeks before sending at scale. Use tools like Mail
 
 Contact forms are an underused outreach channel. They bypass spam filters, reach whoever monitors the website, and have no deliverability issues. Use as a fallback when email isn't found, or as a parallel channel for Priority A leads.
 
+**Same law as email.** Only use this channel in countries that pass the §6 gate. In Spain, Germany and Italy a sales pitch through a contact form needs the same prior consent as an email: it is not a workaround.
+
 ### Discovery
 
 ```python
@@ -1347,6 +1347,7 @@ ENRICHMENT & SCORING
 
 LEGAL
 [ ] Country identified for each lead
+[ ] Country passes the §6 gate — Spain, Germany, Italy and unknown countries: no cold email, no contact form
 [ ] Compliance requirements met for that country
 [ ] Opt-out mechanism tested and working
 [ ] Physical sender address in email footer
@@ -1376,6 +1377,8 @@ LAUNCH
 ---
 
 ## Common Mistakes
+
+**Treating GDPR legitimate interest as permission to send** — GDPR covers storing the contact data. Whether you may send the email is decided by each country's e-marketing law, and Spain, Germany and Italy say no without prior consent, B2B included (§6).
 
 **Using main domain for cold outreach** — damages your deliverability permanently if spam complaints accumulate.
 

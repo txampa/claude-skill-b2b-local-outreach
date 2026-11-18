@@ -20,11 +20,19 @@ Score with intent →  Weighted formula: revenue proxy + digital maturity + inte
 Audit business    →  Find observable problems (broken forms, missing SEO, dead social) to reference
 Personalize       →  Specific, verifiable opener — not a template
 Sequence          →  3-email structure + contact form fallback
-Comply            →  GDPR, CAN-SPAM, CASL rules per country
+Comply            →  Country gate first: where cold email to businesses is illegal, it stops and suggests another channel
 Track & classify  →  Log replies, classify intent with Claude, improve next campaign
 ```
 
 ---
+
+## What's new in v2.1
+
+**Country gate before any copy.** v2 said B2B cold email was fine across the EU with an opt-out link. It isn't:
+Spain (LSSI art. 21), Germany (UWG §7) and Italy (Codice privacy art. 130) require prior consent for email
+marketing, businesses included. The skill now checks the lead's country first. In those countries, and in
+any country it has no rule for, it won't write a cold sequence or a contact-form pitch: it explains why and
+proposes a channel that isn't email. GDPR legitimate interest covers storing the data, not sending the email.
 
 ## What's new in v2
 
@@ -43,7 +51,8 @@ Track & classify  →  Log replies, classify intent with Claude, improve next ca
 ## Example prompts
 
 ```
-"Build a lead pipeline for hotels in Berlin — scrape Google Maps, find emails from Impressum pages, score by intent signals"
+"Build a lead pipeline for hotels in Lyon — scrape Google Maps, find emails from Mentions Légales pages, score by intent signals"
+"Can I cold-email restaurants in Madrid? If not, what channel should I use?"
 "Import this CSV of 200 restaurants in Paris into the lead DB and show me Priority A leads"
 "Audit the website for restaurant.fr and write a personalized Email 1 referencing a specific problem"
 "Write a 3-email cold sequence for auto workshops in Austin, tone for US market"
@@ -94,17 +103,20 @@ Cultural tone guide covers: formality level, email length, what to avoid, and re
 
 ## Legal compliance
 
-Country-specific guidance for:
+Can you cold-email a business without prior consent?
 
-| Country / Region | Framework | Notes |
-|-----------------|-----------|-------|
-| EU (all) | GDPR — Legitimate Interest | B2B permitted with opt-out |
-| Germany | UWG + GDPR | Stricter — Impressum emails usable |
-| France | LCEN + GDPR | Professional capacity required |
-| Spain | LSSI-CE | Opt-out mandatory |
-| UK | PECR | Sole traders = individuals (consent required) |
-| USA | CAN-SPAM | Least restrictive — address + opt-out |
-| Canada | CASL | Most restrictive — implied consent required |
+| Country | Law | Answer |
+|---------|-----|--------|
+| Spain | LSSI-CE art. 21 | ❌ No (exception: existing customers, similar products) |
+| Germany | UWG §7(2) Nr. 2 | ❌ No (B2B relaxation applies to phone only) |
+| Italy | Codice privacy art. 130 | ❌ Treat as no (regulator requires consent from companies too) |
+| France | CPCE L.34-5 | ✅ If the subject relates to their profession, with opt-out |
+| UK | PECR | ✅ Companies and LLPs · ❌ sole traders and some partnerships |
+| USA | CAN-SPAM | ✅ Address + working opt-out |
+| Canada | CASL | ⚠️ Only with implied consent (published address, relevant to their role) |
+| Anywhere else | — | ❓ The skill stops until you check that country's law |
+
+Contact-form pitches follow the same rule as email. Not legal advice: check the current law before a real campaign.
 
 ---
 
