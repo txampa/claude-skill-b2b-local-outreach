@@ -143,7 +143,7 @@ Claude Code discovers skills automatically from `~/.claude/skills/`. The skill a
 
 ## Credits
 
-Created by [@Txampa](https://github.com/txampa) - JeanOnCode.
+Created by [@Txampa](https://x.com/txampa).
 
 Built from real outreach campaigns across European and US markets. Covers the practical gaps between "write a cold email" and "run a compliant, improving pipeline at scale."
 
